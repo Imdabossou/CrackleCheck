@@ -56,7 +56,7 @@ fn slope(points: &[(f64, u64)]) -> Option<f64> {
     let (mt, mh) = (st / n, sh / n);
     let (top, bottom) =
         points.iter().map(at).fold((0.0, 0.0), |s, (t, h)| (s.0 + (t - mt) * (h - mh), s.1 + (t - mt).powi(2)));
-    (bottom > 0.0).then(|| top / bottom)
+    (bottom > 0.0).then_some(top / bottom)
 }
 
 impl Estimate {
