@@ -27,7 +27,8 @@ pub struct Estimate {
 /// Fits (seconds, samples) readings and compares the rate with the nominal one.
 pub fn estimate(points: &[(f64, u64)], rate: f64, samples_per_packet: f64) -> Option<Estimate> {
     let (first, last) = (points.first()?, points.last()?);
-    let count = ((last.0 - first.0) / WINDOW).round() as usize;
+    // Full windows only, as short ones are noisier. Readings end just short of the full time.
+    let count = ((last.0 - first.0) / WINDOW + 0.05) as usize;
     if count < 3 || points.windows(2).any(|w| w[1].1 < w[0].1) {
         return None;
     }
@@ -136,6 +137,15 @@ mod tests {
     fn a_single_burst_is_not_called_clean() {
         let burst: Vec<f64> = (0..8).map(|i| 12.0 + i as f64 * 0.01).collect();
         assert_ne!(card(0.0, &burst).verdict(), Verdict::Clean);
+    }
+
+    #[test]
+    fn only_full_windows_count() {
+        let windows = |s: f64| {
+            let p: Vec<(f64, u64)> = (0..(s * 250.0) as u64).map(|i| (i as f64 * 0.004, i * 192)).collect();
+            estimate(&p, 48000.0, 6.0).unwrap().windows.len()
+        };
+        assert_eq!((windows(15.0), windows(18.0), windows(30.0)), (3, 3, 6));
     }
 
     #[test]

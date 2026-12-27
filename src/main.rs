@@ -64,11 +64,11 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Action, String> {
 fn main() -> ExitCode {
     let result = parse(std::env::args().skip(1)).and_then(|action| match action {
         Action::Help => {
-            println!("{HELP}");
+            say(HELP);
             Ok(())
         }
         Action::Version => {
-            println!("cracklecheck {}", env!("CARGO_PKG_VERSION"));
+            say(concat!("cracklecheck ", env!("CARGO_PKG_VERSION")));
             Ok(())
         }
         Action::List => {
@@ -90,10 +90,10 @@ fn main() -> ExitCode {
 fn list() {
     let cards = card::all();
     if cards.is_empty() {
-        println!("No USB sound cards found.");
+        say("No USB sound cards found.");
     }
     for c in cards {
-        println!("{}  {}  {}  (port {}, controller {})", c.number, c.id, c.name, c.port, c.controller);
+        say(&format!("{}  {}  {}  (port {}, controller {})", c.number, c.id, c.name, c.port, c.controller));
     }
 }
 
@@ -118,11 +118,11 @@ fn check(wanted: Option<&str>, seconds: u32, note: &str) -> Result<(), String> {
     println!("{}\nPort {}, controller {}", card.name, card.port, card.controller);
 
     let silence = silence::Silence::play(card.number, seconds + 10);
-    std::thread::sleep(Duration::from_millis(1500));
+    let running = wait_until_running(card.number);
     if let Ok(s) = &silence {
         s.unlink();
     }
-    let Some((device, sub)) = card::running_pcm(card.number) else {
+    let Some((device, sub)) = running else {
         return Err(match silence {
             Err(e) => format!("{e}.\nOr play something through the card yourself and run this again"),
             Ok(_) => "the card didn't start playing".into(),
@@ -133,13 +133,13 @@ fn check(wanted: Option<&str>, seconds: u32, note: &str) -> Result<(), String> {
     let read = |p: String| fs::read_to_string(&p).map_err(|e| format!("couldn't read {p}: {e}"));
     let altset = card::running_altset(&read(format!("{dir}/stream{device}"))?)
         .ok_or("couldn't tell how the card is being played to")?;
-    if altset.sync != "ASYNC" || altset.implicit_feedback {
+    if altset.sync != "ASYNC" || !altset.explicit_feedback {
         return Err("this test doesn't work with this card.\n\
              It needs one that sets its own pace and reports it separately (asynchronous,\n\
              with explicit feedback). Lost packets wouldn't show on this one"
             .into());
     }
-    let interval = altset.interval_us.ok_or("the kernel doesn't say how often packets are sent")?;
+    let interval = altset.interval_us.unwrap_or(1000.0);
     let pcm = format!("{dir}/pcm{device}p/sub{sub}");
     let rate = rate(&read(format!("{pcm}/hw_params"))?).ok_or("couldn't read the card's sample rate")?;
 
@@ -188,6 +188,24 @@ fn explain(v: Verdict) -> (&'static str, &'static str) {
         ),
         Verdict::Unclear => ("UNCLEAR", "The rate wasn't what was expected. Run it again, for longer: --seconds 120"),
     }
+}
+
+/// Waits for the card to start playing, then a moment longer for it to settle.
+fn wait_until_running(card: u32) -> Option<(u32, u32)> {
+    let start = Instant::now();
+    while card::running_pcm(card).is_none() {
+        if start.elapsed() > Duration::from_secs(6) {
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    std::thread::sleep(Duration::from_millis(1500));
+    card::running_pcm(card)
+}
+
+/// Prints a line, and doesn't mind if a pipe such as `| head` has closed.
+fn say(line: &str) {
+    let _ = writeln!(std::io::stdout(), "{line}");
 }
 
 /// The sample rate from the text of a hw_params file.
@@ -240,13 +258,13 @@ fn save(columns: &[String]) -> std::io::Result<()> {
 fn show_log() -> Result<(), String> {
     let text = log_path().and_then(|p| fs::read_to_string(p).ok()).unwrap_or_default();
     if text.is_empty() {
-        println!("Nothing logged yet.");
+        say("Nothing logged yet.");
     }
     let rows: Vec<Vec<&str>> = text.lines().map(|l| l.split('\t').collect()).collect();
     let width = |i: usize| rows.iter().filter_map(|r| r.get(i)).map(|c| c.chars().count()).max().unwrap_or(0);
     for r in &rows {
         let line: String = r.iter().enumerate().map(|(i, c)| format!("{c:<w$}  ", w = width(i))).collect();
-        println!("{}", line.trim_end());
+        say(line.trim_end());
     }
     Ok(())
 }
@@ -285,9 +303,9 @@ mod tests {
     fn measures_a_real_card() {
         let n: u32 = std::env::var("CRACKLECHECK_CARD").unwrap().parse().unwrap();
         let silence = silence::Silence::play(n, 30).unwrap();
-        std::thread::sleep(Duration::from_millis(1500));
+        let running = wait_until_running(n);
         silence.unlink();
-        let (d, s) = card::running_pcm(n).expect("not playing");
+        let (d, s) = running.expect("not playing");
         let pcm = format!("/proc/asound/card{n}/pcm{d}p/sub{s}");
         let r = rate(&fs::read_to_string(format!("{pcm}/hw_params")).unwrap()).unwrap();
         let e = measure::estimate(&sample(&format!("{pcm}/status"), 20), r, r / 8000.0).unwrap();

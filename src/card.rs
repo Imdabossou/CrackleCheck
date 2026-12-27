@@ -17,8 +17,10 @@ pub struct Altset {
     interface: String,
     altset: String,
     pub sync: String,
+    /// Time between packets. The kernel leaves it out at full speed, where it's always 1 ms.
     pub interval_us: Option<f64>,
-    pub implicit_feedback: bool,
+    /// Whether the card reports its pace on an endpoint of its own.
+    pub explicit_feedback: bool,
 }
 
 /// Every connected USB sound card, in card order.
@@ -86,8 +88,9 @@ pub fn running_altset(text: &str) -> Option<Altset> {
                 a.sync = line.rsplit_once('(').map_or("", |x| x.1).trim_end_matches(')').to_string();
             } else if let Some(v) = line.strip_prefix("Data packet interval: ") {
                 a.interval_us = v.trim_end_matches(" us").parse().ok();
-            } else if line == "Implicit Feedback Mode: Yes" {
-                a.implicit_feedback = true;
+            } else if line == "Implicit Feedback Mode: No" {
+                // Only printed if there is a feedback endpoint at all.
+                a.explicit_feedback = true;
             }
         }
     }
@@ -166,9 +169,25 @@ Capture:
     #[test]
     fn finds_the_running_altset() {
         let a = running_altset(STREAM).unwrap();
-        assert_eq!((a.sync.as_str(), a.interval_us, a.implicit_feedback), ("ASYNC", Some(125.0), false));
+        assert_eq!((a.sync.as_str(), a.interval_us, a.explicit_feedback), ("ASYNC", Some(125.0), true));
         let first = running_altset(&STREAM.replace("Altset = 2", "Altset = 1")).unwrap();
-        assert_eq!((first.sync.as_str(), first.interval_us), ("ADAPTIVE", Some(1000.0)));
+        assert_eq!(
+            (first.sync.as_str(), first.interval_us, first.explicit_feedback),
+            ("ADAPTIVE", Some(1000.0), false)
+        );
+    }
+
+    #[test]
+    fn full_speed_cards_have_no_interval() {
+        let text = STREAM.replace("    Data packet interval: 125 us\n", "").replace("high speed", "full speed");
+        assert_eq!(running_altset(&text).unwrap().interval_us, None);
+        assert!(running_altset(&text).unwrap().explicit_feedback);
+    }
+
+    #[test]
+    fn implicit_feedback_is_not_explicit() {
+        let text = STREAM.replace("Mode: No", "Mode: Yes");
+        assert!(!running_altset(&text).unwrap().explicit_feedback);
     }
 
     #[test]
