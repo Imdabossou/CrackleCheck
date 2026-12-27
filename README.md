@@ -4,10 +4,13 @@
 
 A bad cable or a fussy USB port can make a sound card drop tiny pieces of audio, without Linux logging a single error. CrackleCheck estimates how many, so you can swap a cable and see a number change instead of guessing by ear. It works on your computer only and sends nothing anywhere.
 
-```sh
-cracklecheck old cable
-cracklecheck new cable
-cracklecheck --log
+```
+$ cracklecheck --card X4
+Sound Blaster X4
+Port 3-2, controller 0000:0e:00.4
+Measuring for 30 seconds at 48000 Hz...
+
+CLEAN: about 0.0 lost packets per second
 ```
 
 ## Features

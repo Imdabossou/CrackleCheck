@@ -23,7 +23,7 @@ pub struct Altset {
     pub explicit_feedback: bool,
 }
 
-/// Every connected USB sound card, in card order.
+/// Every connected USB sound card that can play, in card order.
 pub fn all() -> Vec<Card> {
     let mut cards: Vec<Card> = fs::read_dir("/proc/asound")
         .into_iter()
@@ -36,11 +36,11 @@ pub fn all() -> Vec<Card> {
     cards
 }
 
-/// Reads one card, or `None` if it isn't a USB one.
+/// Reads one card, or `None` if it isn't a USB one or only records, like a webcam.
 fn read(number: u32) -> Option<Card> {
     let dir = format!("/proc/asound/card{number}");
     // Only the USB audio driver creates this file.
-    if !Path::new(&dir).join("usbid").exists() {
+    if !Path::new(&dir).join("usbid").exists() || !plays(&names(&dir)) {
         return None;
     }
     let id = fs::read_to_string(format!("{dir}/id")).ok()?.trim().to_string();
@@ -49,6 +49,19 @@ fn read(number: u32) -> Option<Card> {
     let (port, controller) =
         interface.and_then(|p| location(p.to_str()?)).unwrap_or_else(|| ("unknown".into(), "unknown".into()));
     Some(Card { number, name: name_in(&list, number).unwrap_or_else(|| id.clone()), id, port, controller })
+}
+
+/// The names in a folder, sorted.
+fn names(dir: &str) -> Vec<String> {
+    let mut v: Vec<String> =
+        fs::read_dir(dir).into_iter().flatten().flatten().filter_map(|e| e.file_name().into_string().ok()).collect();
+    v.sort();
+    v
+}
+
+/// Whether a card's folder has a playback device, such as pcm0p.
+fn plays(names: &[String]) -> bool {
+    names.iter().any(|n| n.starts_with("pcm") && n.ends_with('p'))
 }
 
 /// The card's name from the text of /proc/asound/cards.
@@ -101,12 +114,6 @@ pub fn running_altset(text: &str) -> Option<Altset> {
 /// The playback device now running on a card, as (device, subdevice).
 pub fn running_pcm(card: u32) -> Option<(u32, u32)> {
     let dir = format!("/proc/asound/card{card}");
-    let names = |d: &str| -> Vec<String> {
-        let mut v: Vec<String> =
-            fs::read_dir(d).into_iter().flatten().flatten().filter_map(|e| e.file_name().into_string().ok()).collect();
-        v.sort();
-        v
-    };
     for pcm in names(&dir) {
         let Some(device) = pcm.strip_prefix("pcm").and_then(|p| p.strip_suffix('p')?.parse().ok()) else { continue };
         for sub in names(&format!("{dir}/{pcm}")) {
@@ -195,6 +202,13 @@ Capture:
         let stopped = STREAM.replace("    Interface = 1\n    Altset = 2\n", "");
         assert_eq!(running_altset(&stopped), None);
         assert_eq!(running_altset("x\n\nCapture:\n  Status: Running\n    Interface = 2\n    Altset = 1\n"), None);
+    }
+
+    #[test]
+    fn a_webcam_does_not_play() {
+        let names = |n: &[&str]| n.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert!(!plays(&names(&["id", "pcm0c", "stream0", "usbid"])));
+        assert!(plays(&names(&["id", "pcm0c", "pcm0p", "stream0", "usbid"])));
     }
 
     #[test]

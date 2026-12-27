@@ -107,7 +107,7 @@ fn choose(wanted: Option<&str>) -> Result<Card, String> {
             .ok_or_else(|| format!("no USB sound card called {w} (see --list)")),
         None if cards.len() > 1 => {
             list();
-            Err("there is more than one USB sound card, so choose one with --card".into())
+            Err(format!("there is more than one USB sound card, so choose one, for example: --card {}", cards[0].id))
         }
         None => cards.pop().ok_or_else(|| "no USB sound card found".into()),
     }
