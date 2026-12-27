@@ -1,0 +1,11 @@
+[package]
+name = "cracklecheck"
+version = "0.1.0"
+edition = "2024"
+description = "Estimates how many audio packets a USB sound card is losing on Linux"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/Imdabossou/CrackleCheck"
+publish = false
+
+[dependencies]
+serde_json = "1"
